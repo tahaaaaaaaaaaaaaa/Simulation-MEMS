@@ -7,8 +7,5 @@ secondaryBackgroundColor = "#E5ECE8"
 textColor = "#1B2A32"
 baseFontSize = 16
 
-[server]
-headless = false              # ouvre le navigateur automatiquement
-
 [browser]
 gatherUsageStats = false      # pas d'envoi de statistiques d'usage
