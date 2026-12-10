@@ -1,0 +1,21 @@
+# Environnement virtuel
+.venv/
+venv/
+
+# Caches Python et pytest
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Sorties régénérables (python experiments/... ou demo/generer_plan_b.py)
+results/*
+# ... sauf les résultats Monte Carlo pré-calculés, lus par l'app en ligne (app/core.py)
+!results/*.json
+
+# Les animations GIF du plan B sont lourdes : décommenter pour ne pas les versionner
+# demo/resultats_precalcules/*.gif
+
+# Divers
+.vscode/
+.DS_Store
+Thumbs.db

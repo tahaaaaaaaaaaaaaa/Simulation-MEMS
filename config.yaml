@@ -1,0 +1,90 @@
+# =============================================================================
+#  config.yaml : TOUS les paramètres du simulateur (plan.md, section 4)
+# =============================================================================
+#
+#  Règles :
+#   - Unités SI partout (m, s, kg, T, Pa·s, K). Les commentaires donnent la
+#     valeur en unités "parlantes" (mm, µm...).
+#   - Écrire les flottants avec un point : 12.0e-3 (et non 12e-3), sinon YAML
+#     peut les lire comme du texte. Le chargeur (src/config.py) convertit de
+#     toute façon chaque valeur en float pour éviter les mauvaises surprises.
+#   - Statut de chaque valeur (à reporter et sourcer dans docs/parametres.md) :
+#       [A] issu de l'article de Sitti et al. 2015
+#       [V] connaissance générale, à vérifier
+#       [S] à sourcer dans la littérature
+#       [M] choix de modélisation (à justifier à l'oral)
+#
+#  Aucun module ne doit contenir de "nombre magique" physique : tout passe
+#  par ce fichier, ce qui permet de rejouer exactement une expérience.
+# =============================================================================
+
+# --- Géométrie de l'œil : coupe 2D du vitré (module src/eye.py) --------------
+eye:
+  R_eye: 12.0e-3              # rayon de la cavité : 12 mm                [V]
+  r_target: 1.0e-3            # rayon de la zone cible (macula) : 1 mm     [V]
+  d_safe: 0.3e-3              # marge de sécurité rétine : 0,3 mm          [M]
+  retina_half_angle_deg: 120.0  # la rétine couvre la paroi à moins de 120°
+                                # du pôle postérieur (ora serrata)         [V]
+  start_angle_deg: 140.0      # point d'injection, angle depuis le pôle
+                              # postérieur (140° = avant de l'œil)         [M]
+  start_depth: 2.0e-3         # profondeur d'injection sous la paroi : 2 mm [M]
+  aim_standoff: 0.3e-3        # le robot vise un point à 0,3 mm de la
+                              # rétine, pas la paroi elle-même             [M]
+
+# --- Fluide : vitré approximé par un fluide newtonien (hypothèse n°1) --------
+fluid:
+  eta: 0.05                   # viscosité : 50 mPa·s (> eau = 1 mPa·s)     [S]
+  rho: 1005.0                 # masse volumique : ~ eau                    [V]
+  T: 310.0                    # température corporelle : 310 K             [V]
+
+# --- Robot sphérique suramorti (module src/robot.py) -------------------------
+robot:
+  a: 10.0e-6                  # rayon du robot : 10 µm                     [S]
+  brownian: true              # active l'agitation brownienne
+  actuation_diffusivity: 2.0e-9  # bruit d'actionnement à pleine vitesse
+                              # (m²/s) : hétérogénéités du milieu, défauts
+                              # du champ... ≈ 63 µm de dérive par √s       [M]
+
+# --- Champ magnétique tournant et décrochage (module src/field.py) -----------
+field:
+  B: 5.0e-3                   # amplitude du champ : 5 mT (< 10 mT)        [A]
+  magnetization: 4.8e+5       # aimantation du matériau (nickel), A/m      [V]
+  magnetic_fraction: 0.01     # fraction du volume du robot qui est
+                              # magnétique (1 %)                           [M]
+  pitch: 9.0e-6               # avance par tour de rotation : 9 µm/tour    [M]
+  freq_ratio: 0.9             # fréquence commandée / fréquence de
+                              # décrochage. > 1 => le robot décroche !     [M]
+
+# --- Capteur de position (module src/sensor.py) ------------------------------
+sensor:
+  Ts: 1.0                     # période d'échantillonnage : 1 s            [A]
+  sigma_meas: 50.0e-6         # écart-type du bruit de mesure : 50 µm      [S]
+  sigma_init: 200.0e-6        # incertitude sur le point d'injection       [M]
+
+# --- Contrôleur et règle de déclenchement (module src/controller.py) ---------
+controller:
+  rule: "B"                   # "A" = naïve, "B" = conditionnelle (incertitude)
+  r_trigger: 0.7e-3           # rayon de déclenchement autour de la cible :
+                              # plus petit que r_target pour garder une
+                              # marge de 0,3 mm                            [M]
+  sigma_max: 0.1e-3           # règle B : incertitude max tolérée (1 σ).
+                              # 3 σ = 0,3 mm = la marge r_target - r_trigger [M]
+  slow_radius: 1.0e-3         # le robot ralentit à moins de 1 mm du but   [M]
+
+# --- Médicament : libération + diffusion (module src/drug.py) ----------------
+drug:
+  M0: 1.0                     # masse embarquée (normalisée à 1)
+  k_rel: 0.01                 # constante de libération : 0,01 1/s
+                              # (temps caractéristique 100 s)              [S]
+  D_drug: 1.0e-10             # diffusion d'un anti-VEGF dans le vitré     [S]
+  dx: 0.1e-3                  # pas de la grille de diffusion : 0,1 mm
+  duration: 1800.0            # durée simulée après la libération : 30 min
+  retina_band: 0.5e-3         # épaisseur de la bande "proche rétine" pour
+                              # la dose hors cible : 0,5 mm                [M]
+
+# --- Paramètres numériques de la simulation (module src/simulation.py) -------
+sim:
+  dt: 0.1                     # pas de temps : 0,1 s
+  t_max: 900.0                # durée max d'une mission (échec au-delà) : 15 min
+  seed: 42                    # graine aléatoire => résultats reproductibles
+  n_trials: 200               # nombre d'essais Monte Carlo par point

@@ -1,0 +1,5 @@
+# Configuration de pytest : rend le paquet `src` importable depuis tests/
+# (lancer simplement `pytest` à la racine du projet).
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

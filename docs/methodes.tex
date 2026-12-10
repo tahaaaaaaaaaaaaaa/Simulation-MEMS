@@ -1,0 +1,427 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{lmodern}
+\usepackage{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,longtable,array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{microtype}
+
+\geometry{margin=2.2cm}
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!50!black,
+  urlcolor=blue!50!black,
+  pdftitle={Méthodes et modèles de la simulation MEMS},
+  pdfauthor={Projet de simulation MEMS}
+}
+\setlist{nosep}
+\setlength{\parskip}{0.45em}
+\setlength{\parindent}{0pt}
+\newcommand{\vect}[1]{\boldsymbol{#1}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\dd}{\,\mathrm{d}}
+\newcommand{\unit}[1]{\,\mathrm{#1}}
+\newcommand{\param}[1]{\texttt{#1}}
+
+\title{\textbf{Méthodes et modèles de la simulation MEMS}\\
+\large Microrobot magnétique de délivrance ciblée dans l'œil}
+\author{Documentation du simulateur}
+\date{Version liée aux paramètres de \param{config.yaml}}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+Ce document décrit les modèles effectivement utilisés par le simulateur :
+géométrie de l'œil en deux dimensions, propulsion magnétique avec décrochage,
+dynamique suramortie et bruit, localisation par capteur bruité et filtre de
+Kalman, commande et règles de libération, puis cinétique et diffusion du
+médicament. Les paramètres sont ceux de la configuration du projet; ce ne
+sont pas tous des valeurs cliniquement validées. Le modèle sert à étudier les
+effets de la localisation et des choix de commande, et non à prédire une
+intervention médicale réelle.
+\end{abstract}
+\tableofcontents
+\newpage
+
+\section{Scénario, états et conventions}
+
+La simulation représente une coupe 2D du vitré par un disque de rayon
+$R_{\mathrm{eye}}$, centré à l'origine. La cible est la macula, placée au pôle
+postérieur $(-R_{\mathrm{eye}},0)$. Le robot est injecté près de l'avant de la
+cavité et doit rejoindre cette cible sans s'approcher trop près de la rétine
+hors cible. Le cycle de mission est \emph{mesurer, décider, agir}. Le
+contrôleur n'observe pas la position vraie $\vect{x}_{\mathrm{true}}$; il
+utilise l'estimation $\hat{\vect{x}}$ et sa covariance $P$.
+
+Les positions sont en mètres, le temps en secondes, la fréquence en hertz et
+les grandeurs physiques en unités SI. Le robot suit un mouvement dans le plan
+$\R^2$. Les essais Monte-Carlo sont indépendants et vectorisés; la graine
+aléatoire fixe rend une configuration reproductible.
+
+\section{Géométrie de la cavité et sécurité}
+
+La cavité est le disque
+\[
+  \Omega=\{\vect{x}\in\R^2:\|\vect{x}\|<R_{\mathrm{eye}}\}.
+\]
+Le centre du robot ne peut dépasser le rayon
+$R_{\max}=R_{\mathrm{eye}}-a$, où $a$ est son rayon. Une position est
+réfléchie radialement si elle dépasse cette limite. La distance à la paroi
+est $R_{\mathrm{eye}}-\|\vect{x}\|$ et la distance au centre de la cible
+$\vect{x}_{\mathrm{cible}}=(-R_{\mathrm{eye}},0)$ est
+\[
+  d_{\mathrm{cible}}(\vect{x})
+  =\|\vect{x}-\vect{x}_{\mathrm{cible}}\|.
+\]
+La zone cible est le disque $d_{\mathrm{cible}}<r_{\mathrm{target}}$.
+
+La rétine est la portion de paroi dont l'angle depuis le pôle postérieur ne
+dépasse pas \path|retina_half_angle_deg|. Un contact est dit dangereux
+lorsque le robot se trouve à moins de $d_{\mathrm{safe}}$ de cette portion,
+hors zone cible. Le simulateur compte les entrées dans cette région pendant
+la mission. Le contrôleur vise un point intérieur à la cavité,
+\[
+  \vect{x}_{\mathrm{aim}}
+  =\vect{x}_{\mathrm{cible}}+
+  \texttt{aim\_standoff}\,(1,0),
+\]
+afin de ne pas commander directement vers la paroi.
+
+\textbf{Portée du modèle.} La sphère, la coupe 2D, le rebond miroir et les
+zones circulaires sont des simplifications géométriques. Ils ne modélisent
+ni l'anatomie 3D, ni les déformations du globe, ni un contact mécanique
+détaillé.
+
+\section{Fluide, régime de Stokes et propulsion}
+
+\subsection{Dynamique suramortie et diffusion brownienne}
+
+À bas nombre de Reynolds, l'inertie est négligée. Pour une sphère de rayon
+$a$ dans un fluide newtonien de viscosité dynamique $\eta$, les coefficients
+de traînée translationnelle et rotationnelle utilisés sont
+\[
+  \xi=6\pi\eta a,\qquad
+  \xi_r=8\pi\eta a^3.
+\]
+La vitesse translationnelle instantanée est proportionnelle à la force
+$\vect{F}$ : $\vect{v}=\vect{F}/\xi$. Le nombre de Reynolds vérifie
+\[
+  \mathrm{Re}=\frac{\rho v a}{\eta},
+\]
+où $\rho$ est la masse volumique et $v$ une vitesse caractéristique. Une
+valeur très inférieure à 1 justifie le régime visqueux sans inertie.
+
+L'agitation thermique est représentée par le coefficient de Stokes--Einstein
+\[
+  D=\frac{k_{\mathrm B}T}{6\pi\eta a},\qquad
+  \Delta\vect{x}_{\mathrm{th}}
+  =\sqrt{2D\Delta t}\,\vect{\epsilon},
+  \quad \vect{\epsilon}\sim\mathcal{N}(\vect{0},I_2),
+\]
+où $k_{\mathrm B}$ est la constante de Boltzmann, $T$ la température absolue
+et $I_2$ la matrice identité. En 2D, la marche libre satisfait
+$\mathbb{E}[\|\vect{x}(t)-\vect{x}(0)\|^2]=4Dt$.
+Le paramètre booléen \param{brownian} active ou désactive ce terme.
+
+Le simulateur ajoute un bruit d'actionnement, choix de modélisation destiné
+à représenter les défauts de propulsion et l'hétérogénéité du milieu :
+\[
+  q(v,\Delta t)=2D\Delta t+
+  2D_{\mathrm{act}}\Delta t\left(\frac{v}{v_{\max}}\right)^2,\qquad
+  \Delta\vect{x}_{\mathrm{bruit}}
+  =\sqrt{q(v,\Delta t)}\,\vect{\epsilon}.
+\]
+La variance $q$ s'applique séparément à chaque axe. $D_{\mathrm{act}}$ est
+\param{actuation\_diffusivity}; $v$ est la norme de la vitesse commandée et
+$v_{\max}$ la vitesse synchrone de référence. La même variance sert à
+l'évolution du robot et à la covariance de processus du filtre : le filtre
+dispose donc du modèle de bruit exact (cas idéal).
+
+La mise à jour des positions est un pas d'Euler--Maruyama :
+\[
+  \vect{x}_{k+1}
+  =\vect{x}_k+\vect{u}_{\mathrm{true},k}\Delta t
+   +\sqrt{q(v_k,\Delta t)}\,\vect{\epsilon}_k.
+\]
+
+\subsection{Couple magnétique et décrochage}
+
+Le moment dipolaire magnétique $\vect{m}$ soumis au champ $\vect{B}$ subit
+le couple $\vect{\tau}=\vect{m}\times\vect{B}$ (en 2D, la composante
+perpendiculaire au plan vaut $m_xB_y-m_yB_x$). Le moment scalaire est
+calculé à partir de l'aimantation $M$, de la fraction magnétique $\phi$ et
+du volume sphérique :
+\[
+  m=M\phi\frac{4}{3}\pi a^3.
+\]
+Le couple magnétique maximal est équilibré par la traînée rotationnelle.
+La fréquence angulaire de décrochage et sa version en hertz sont
+\[
+  \omega_{\mathrm{so}}=\frac{mB}{\xi_r},\qquad
+  f_{\mathrm{so}}=\frac{\omega_{\mathrm{so}}}{2\pi}
+  =\frac{mB}{2\pi\xi_r}.
+\]
+
+Pour un champ tournant à fréquence $f$, le retard de phase $\psi$ suit
+l'équation d'Adler
+\[
+  \frac{\dd\psi}{\dd t}
+  =2\pi f-\omega_{\mathrm{so}}\sin\psi.
+\]
+En synchronisme ($|f|\leq f_{\mathrm{so}}$), le robot suit le champ et sa
+fréquence moyenne est $f$. Au-delà, le retard dérive et la fréquence moyenne
+de rotation devient
+\[
+  f_{\mathrm{moy}}=
+  \begin{cases}
+    f,& |f|\leq f_{\mathrm{so}},\\
+    f-\operatorname{sgn}(f)\sqrt{f^2-f_{\mathrm{so}}^2},
+      & |f|>f_{\mathrm{so}}.
+  \end{cases}
+\]
+L'avance par tour \param{pitch} transforme cette fréquence en vitesse :
+$v_{\mathrm{actual}}=\texttt{pitch}\,f_{\mathrm{moy}}$. Le contrôleur
+suppose le synchronisme et prédit plutôt
+$v_{\mathrm{pred}}=\texttt{pitch}\,f$. Cet écart au-dessus du seuil peut
+donc engendrer une erreur de prédiction que les mesures corrigent.
+
+\section{Capteur et filtre de Kalman}
+
+\subsection{Mesures}
+
+Une mesure de position arrive à période $T_s=\texttt{Ts}$ et est modélisée
+par
+\[
+  \vect{z}_k=\vect{x}_{\mathrm{true},k}+\vect{\nu}_k,\qquad
+  \vect{\nu}_k\sim\mathcal{N}(\vect{0},R),\qquad
+  R=\sigma_{\mathrm{meas}}^2 I_2.
+\]
+Les bruits des axes et des mesures successives sont indépendants. Entre deux
+mesures, le contrôleur ne reçoit pas de nouvelle information. L'écart-type
+$\sigma_{\mathrm{meas}}$ est \param{sigma\_meas}.
+
+\subsection{Prédiction et correction}
+
+L'état estimé est la position $\hat{\vect{x}}_k$ et $P_k$ est la covariance
+de son erreur. Avec vitesse commandée connue $\vect{u}_k$, le modèle de
+transition est linéaire et sans état de vitesse :
+\[
+  \hat{\vect{x}}_{k|k-1}=\hat{\vect{x}}_{k-1|k-1}+\vect{u}_k\Delta t,
+  \qquad
+  P_{k|k-1}=P_{k-1|k-1}+Q_k,\quad Q_k=q_k I_2.
+\]
+À réception d'une mesure, le filtre calcule l'innovation et son gain :
+\[
+  S_k=P_{k|k-1}+R,\qquad K_k=P_{k|k-1}S_k^{-1},
+\]
+\[
+  \hat{\vect{x}}_{k|k}
+  =\hat{\vect{x}}_{k|k-1}
+   +K_k(\vect{z}_k-\hat{\vect{x}}_{k|k-1}),\qquad
+  P_{k|k}=(I_2-K_k)P_{k|k-1}.
+\]
+La covariance est symétrisée numériquement après la correction. L'incertitude
+scalaire utilisée par la règle de déclenchement est
+\[
+  \sigma_{\mathrm{est}}=\sqrt{\lambda_{\max}(P)},
+\]
+soit un écart-type dans la direction la moins bien connue. L'incertitude
+initiale, identique sur les deux axes, est
+$P_0=\texttt{sigma\_init}^2 I_2$.
+
+\section{Commande et règles de libération}
+
+Soit $d=\|\vect{x}_{\mathrm{aim}}-\hat{\vect{x}}\|$. La direction demandée
+est le vecteur unitaire vers le point visé et la fréquence est commandée par
+une loi proportionnelle saturée :
+\[
+  \vect{e}=
+  \frac{\vect{x}_{\mathrm{aim}}-\hat{\vect{x}}}
+       {\|\vect{x}_{\mathrm{aim}}-\hat{\vect{x}}\|},\qquad
+  f_{\mathrm{cmd}}=f_{\mathrm{nom}}
+  \min\left(1,\frac{d}{r_{\mathrm{slow}}}\right),
+\]
+\[
+  f_{\mathrm{nom}}=\texttt{freq\_ratio}\,f_{\mathrm{so}},\qquad
+  r_{\mathrm{slow}}=\texttt{slow\_radius}.
+\]
+La vitesse ralentit près du point visé. Après libération, la fréquence est
+mise à zéro. Le rayon de déclenchement $r_{\mathrm{trigger}}$ est mesuré
+depuis le centre de la cible (et non depuis le point visé).
+
+Deux règles sont implémentées :
+\[
+  \text{A : }\quad
+  \|\hat{\vect{x}}-\vect{x}_{\mathrm{cible}}\|<r_{\mathrm{trigger}},
+\]
+\[
+  \text{B : }\quad
+  \|\hat{\vect{x}}-\vect{x}_{\mathrm{cible}}\|<r_{\mathrm{trigger}}
+  \quad\text{et}\quad \sqrt{\lambda_{\max}(P)}<\sigma_{\max}.
+\]
+La règle B attend une estimation suffisamment précise avant de libérer.
+Elle peut améliorer la robustesse au prix d'un temps de mission supérieur.
+Le succès est néanmoins évalué avec la position vraie : une libération est
+dans la cible si $\|\vect{x}_{\mathrm{release,true}}-
+\vect{x}_{\mathrm{cible}}\|<r_{\mathrm{target}}$.
+
+\section{Libération, diffusion et dose}
+
+La quantité cumulée de médicament libérée après le déclenchement suit une
+cinétique du premier ordre :
+\[
+  M_{\mathrm{lib}}(t)=M_0\left(1-\exp(-k_{\mathrm{rel}}t)\right),
+  \qquad \tau_{\mathrm{rel}}=\frac{1}{k_{\mathrm{rel}}}.
+\]
+La masse libérée pendant un pas $[t_k,t_{k+1}]$ est la différence des
+valeurs cumulées aux bornes; elle est ajoutée à la cellule contenant le
+robot.
+
+La concentration surfacique $c(\vect{x},t)$ diffuse dans la coupe 2D selon
+l'équation de la chaleur
+\[
+  \frac{\partial c}{\partial t}=D_{\mathrm{drug}}\nabla^2c+s(\vect{x},t),
+\]
+où $D_{\mathrm{drug}}$ est le coefficient de diffusion et $s$ représente la
+libération locale. Le laplacien est discrétisé par différences finies sur
+une grille carrée de pas $dx$. Les échanges ne sont autorisés qu'entre deux
+cellules appartenant au disque; la paroi est imperméable (flux normal nul).
+Le schéma explicite utilise un pas respectant
+\[
+  \Delta t_{\mathrm{diff}}\leq\frac{dx^2}{4D_{\mathrm{drug}}}.
+\]
+Dans le code, il est choisi sous cette borne et limité également pour
+résoudre la cinétique de libération. La masse totale est conservée à
+l'arrondi numérique près.
+
+Les doses sont des intégrales temporelles de la masse présente dans une
+région :
+\[
+  \mathcal{D}_{\mathrm{cible}}
+  =\int_0^{T_{\mathrm{sim}}}\int_{\Omega_{\mathrm{cible}}}
+     c(\vect{x},t)\,\dd A\,\dd t,\qquad
+  \mathcal{D}_{\mathrm{hors}}
+  =\int_0^{T_{\mathrm{sim}}}\int_{\Omega_{\text{rétine, hors cible}}}
+     c(\vect{x},t)\,\dd A\,\dd t.
+\]
+La région hors cible est une bande proche de la paroi rétinienne,
+d'épaisseur \param{retina\_band}, excluant le disque cible. Avec $M_0$
+normalisée à 1, les doses ont pour unité une fraction de masse multipliée
+par un temps. Le rapport de sélectivité est
+$\mathcal{D}_{\mathrm{cible}}/\mathcal{D}_{\mathrm{hors}}$.
+
+\section{Paramètres de configuration}
+
+Le tableau définit chaque entrée de \param{config.yaml}. Les valeurs sont
+les valeurs par défaut du projet; les statuts [A], [V], [S] et [M]
+reprennent les annotations du fichier et de \param{docs/parametres.md} :
+article, connaissance générale à vérifier, valeur à sourcer ou choix de
+modélisation.
+
+\small
+\begin{longtable}{@{}>{\ttfamily\raggedright\arraybackslash}p{4cm}
+                  >{\raggedright\arraybackslash}p{2.1cm}
+                  >{\raggedright\arraybackslash}p{1.8cm}
+                  >{\raggedright\arraybackslash}p{7.2cm}@{}}
+\toprule
+Paramètre & Valeur par défaut & Unité & Définition \\
+\midrule
+\endfirsthead
+\toprule
+Paramètre & Valeur par défaut & Unité & Définition \\
+\midrule
+\endhead
+\multicolumn{4}{@{}l}{\textbf{Géométrie de l'œil}}\\
+R\_eye & $12.0\,10^{-3}$ & m & Rayon du disque représentant la cavité.\\
+r\_target & $1.0\,10^{-3}$ & m & Rayon de la zone circulaire cible.\\
+d\_safe & $0.3\,10^{-3}$ & m & Distance minimale de sécurité à la rétine hors cible.\\
+retina\_half\_angle\_deg & 120 & degré & Étendue angulaire de la rétine depuis le pôle postérieur.\\
+start\_angle\_deg & 140 & degré & Angle du point d'injection depuis le pôle postérieur.\\
+start\_depth & $2.0\,10^{-3}$ & m & Retrait radial du point d'injection depuis la paroi.\\
+aim\_standoff & $0.3\,10^{-3}$ & m & Retrait du point visé par rapport à la paroi cible.\\
+\multicolumn{4}{@{}l}{\textbf{Fluide}}\\
+eta & 0.05 & Pa\,s & Viscosité dynamique newtonienne effective du vitré simplifié [S].\\
+rho & 1005 & kg\,m$^{-3}$ & Masse volumique du fluide [V].\\
+T & 310 & K & Température absolue utilisée pour le bruit thermique [V].\\
+\multicolumn{4}{@{}l}{\textbf{Robot et champ}}\\
+a & $10.0\,10^{-6}$ & m & Rayon du robot sphérique [S].\\
+brownian & vrai & sans dimension & Active la diffusion thermique du robot.\\
+actuation\_diffusivity & $2.0\,10^{-9}$ & m$^2$\,s$^{-1}$ & Intensité de diffusion effective du bruit de propulsion [M].\\
+B & $5.0\,10^{-3}$ & T & Amplitude du champ magnétique tournant [A].\\
+magnetization & $4.8\,10^{5}$ & A\,m$^{-1}$ & Aimantation du matériau magnétique [V].\\
+magnetic\_fraction & 0.01 & sans dimension & Fraction du volume du robot participant au moment magnétique [M].\\
+pitch & $9.0\,10^{-6}$ & m/tour & Distance d'avance par tour de rotation [M].\\
+freq\_ratio & 0.9 & sans dimension & Rapport entre fréquence nominale et fréquence de décrochage [M].\\
+\multicolumn{4}{@{}l}{\textbf{Capteur}}\\
+Ts & 1.0 & s & Période entre deux mesures de position [A].\\
+sigma\_meas & $50.0\,10^{-6}$ & m & Écart-type du bruit de mesure par axe [S].\\
+sigma\_init & $200.0\,10^{-6}$ & m & Écart-type initial de l'estimation de position [M].\\
+\multicolumn{4}{@{}l}{\textbf{Contrôleur}}\\
+rule & B & -- & Règle de déclenchement : A (distance) ou B (distance et incertitude).\\
+r\_trigger & $0.7\,10^{-3}$ & m & Rayon autour de la cible déclenchant la libération [M].\\
+sigma\_max & $0.1\,10^{-3}$ & m & Incertitude maximale admise par la règle B [M].\\
+slow\_radius & $1.0\,10^{-3}$ & m & Distance de ralentissement proportionnel au point visé [M].\\
+\multicolumn{4}{@{}l}{\textbf{Médicament}}\\
+M0 & 1.0 & masse normalisée & Masse totale embarquée, normalisée à 1.\\
+k\_rel & 0.01 & s$^{-1}$ & Constante de vitesse de libération de premier ordre [S].\\
+D\_drug & $1.0\,10^{-10}$ & m$^2$\,s$^{-1}$ & Coefficient de diffusion du médicament dans le vitré [S].\\
+dx & $0.1\,10^{-3}$ & m & Pas spatial de la grille de diffusion.\\
+duration & 1800 & s & Durée de simulation de la diffusion après libération.\\
+retina\_band & $0.5\,10^{-3}$ & m & Épaisseur de la bande rétinienne utilisée pour la dose hors cible [M].\\
+\multicolumn{4}{@{}l}{\textbf{Simulation}}\\
+dt & 0.1 & s & Pas de temps de la mission.\\
+t\_max & 900 & s & Durée maximale d'une mission avant échec.\\
+seed & 42 & entier & Graine du générateur pseudo-aléatoire.\\
+n\_trials & 200 & essais & Nombre d'essais Monte-Carlo par défaut.\\
+\bottomrule
+\end{longtable}
+\normalsize
+
+\section{Indicateurs et limites d'interprétation}
+
+Le taux de libération est la fraction des essais ayant déclenché avant
+$t_{\max}$; le taux de succès est la fraction des positions vraies de
+libération tombant dans la zone cible. La RMSE rapporte l'erreur quadratique
+moyenne de position entre estimation et vérité. La cohérence du filtre est
+également suivie par l'erreur quadratique normalisée
+\[
+  \mathrm{NEES}_k
+  =(\hat{\vect{x}}_k-\vect{x}_k)^\mathsf{T}
+   P_k^{-1}(\hat{\vect{x}}_k-\vect{x}_k).
+\]
+En dimension 2, une moyenne proche de 2 indique une covariance globalement
+cohérente avec l'erreur observée; une valeur nettement supérieure indique
+une confiance excessive. Les contacts à la paroi, les doses et le temps de
+mission complètent le bilan. Les indicateurs issus de Monte-Carlo dépendent
+du nombre d'essais et de la graine.
+
+Plusieurs hypothèses limitent la portée des résultats : le vitré réel est
+viscoélastique et hétérogène, alors qu'il est ici assimilé à un fluide
+newtonien homogène; le champ est supposé parfaitement contrôlable; les
+mouvements de l'œil et les courants de fluide sont omis; le mouvement du
+robot et la diffusion du médicament sont bidimensionnels. Le modèle
+cinétique et les paramètres médicament, capteur et géométrie sont des
+hypothèses de simulation, non des recommandations cliniques. Les valeurs
+[V] et [S] doivent être validées par des sources adaptées avant toute
+interprétation biomédicale.
+
+\section{Références}
+\begin{enumerate}[label={[\arabic*]}]
+  \item M. Sitti et al., « Biomedical Applications of Untethered Mobile
+  Milli/Microrobots », \emph{Proceedings of the IEEE}, vol. 103, no. 2,
+  pp. 205--224, 2015, doi: \href{https://doi.org/10.1109/JPROC.2014.2385105}
+  {10.1109/JPROC.2014.2385105}.
+  \item E. M. Purcell, « Life at low Reynolds number »,
+  \emph{American Journal of Physics}, vol. 45, pp. 3--11, 1977.
+  \item Documentation de l'implémentation et des hypothèses dans les modules
+  de code source du projet, \param{config.yaml}, \param{docs/parametres.md}
+  et \param{docs/references.md}.
+\end{enumerate}
+
+\end{document}

@@ -1,0 +1,17 @@
+# Dépendances du simulateur (plan.md, section 5 bis).
+# Versions minimales testées. Avant la soutenance, figer les versions exactes :
+#     pip freeze > requirements-lock.txt
+numpy>=2.0
+matplotlib>=3.8      # figures, animation (FuncAnimation), curseurs (widgets)
+pyyaml>=6.0          # lecture de config.yaml
+pillow>=10.0         # export des animations en GIF (plan B)
+pytest>=8.0          # tests automatiques
+
+# Interface web de présentation (streamlit run app/streamlit_app.py)
+streamlit>=1.40      # pages, curseurs, mise en cache
+plotly>=5.24         # figures interactives et animation jouée dans le navigateur
+pandas>=2.0          # tableau des résultats (déjà requis par streamlit)
+
+# Optionnels (non utilisés pour l'instant) :
+# scipy   -> si la grille de diffusion grossit (scipy.sparse)
+# numba   -> seulement si le Monte Carlo devient trop lent (phase 6)

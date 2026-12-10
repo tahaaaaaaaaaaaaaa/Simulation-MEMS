@@ -1,0 +1,14 @@
+# Configuration de l'interface web (streamlit run app/streamlit_app.py)
+[theme]
+base = "light"
+primaryColor = "#287A52"
+backgroundColor = "#F2F5F3"
+secondaryBackgroundColor = "#E5ECE8"
+textColor = "#1B2A32"
+baseFontSize = 16
+
+[server]
+headless = false              # ouvre le navigateur automatiquement
+
+[browser]
+gatherUsageStats = false      # pas d'envoi de statistiques d'usage
